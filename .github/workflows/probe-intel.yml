@@ -1,0 +1,31 @@
+name: probe-intel
+on:
+  push:
+    branches: [probe-intel]
+jobs:
+  probe15:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - name: info
+        run: |
+          sw_vers; sysctl -n hw.ncpu hw.memsize; df -h / | tail -1
+          ls /usr/local/opt | tr '\n' ' '; echo
+          for p in /usr/local/opt/llvm@18 /usr/local/opt/llvm@20; do
+            if [ -d "$p/bin" ]; then echo "== $p"; ls "$p/bin" | grep -E '^(clang|llvm-lib|llvm-rc|llvm-nm|llvm-objcopy|lld|lld-link|ld64.lld)$' | tr '\n' ' '; echo; fi
+          done
+          for x in 26.3 26.2 26.1.1 26.0.1 16.4; do
+            d="/Applications/Xcode_${x}.app/Contents/Developer"
+            [ -d "$d" ] && { echo "Xcode $x"; DEVELOPER_DIR="$d" xcodebuild -version; DEVELOPER_DIR="$d" xcrun --sdk iphoneos --show-sdk-version; DEVELOPER_DIR="$d" xcrun --sdk iphoneos --show-sdk-path; }
+          done
+          which dtc mtools bison unifdef glslang fsck.erofs lld-link llvm-lib llvm-rc ipsw 2>&1 || true
+      - name: brew test
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          time brew install dtc lld@21 erofs-utils unifdef bison 2>&1 | tail -30
+          which dtc lld-link fdtget fsck.erofs unifdef bison 2>&1 || true
+          ls /usr/local/opt/lld@21/bin 2>/dev/null || true
+      - name: open ssl check
+        run: |
+          brew --prefix openssl@3 2>&1 || true
+          ls -la /usr/local/opt/openssl@3/bin/openssl /etc/ssl/cert.pem 2>&1 || true
