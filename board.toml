@@ -264,6 +264,10 @@ unique_chip_id = "required"
 # official dynamic UEFI memory map); the 922 MiB bank at 0x880000000 is exposed as
 # outside memory (first 16 KiB reserved) and adopted by XNU.
 owned_memory_size = "0x138000000"
+# DarwinBoot must span the ABL FDT hole inside the 0x8c0004000..0x9f8004000 window
+# (the dynamic UEFI map reserves the handed-off FDT around 0x8f0000000 inside the
+# high DRAM run), so the window uses the excluded-range table just like 12 GB.
+owned_memory_excluded_ranges = 64
 owned_memory_outside_ranges = 64
 owned_memory_outside_reserved = ["0x880000000:0x4000"]
 loader_inputs = true

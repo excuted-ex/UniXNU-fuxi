@@ -155,6 +155,9 @@ def check_configs():
     diag_export = (DEVICE / 'package/BootDiagExport.c').read_text()
     if 'unixnu_dpu_ubwc_scanout' not in diag_export:
         raise CheckFailure('BootDiagExport.c must export hw.unixnu_dpu_ubwc_scanout for NativeMetal UBWC 4.0')
+    adt_cfg = board.get('payload', {}).get('adt', {})
+    if adt_cfg.get('owned_memory_outside_ranges') and not adt_cfg.get('owned_memory_excluded_ranges'):
+        raise CheckFailure('board.toml [payload.adt] needs owned_memory_excluded_ranges: the dynamic UEFI map has the ABL FDT hole inside the DRAM window, so DarwinBoot must use the excluded-range window')
     workflow = (DEVICE / '.github/workflows/package.yml').read_text()
     if 'CONFIG_XNU_SOURCE_STORAGE_TABLES="userdata"' in defconfig:
         if 'prepare-fuxi-root-policies.py --os "$OS_PROFILE" --build-tables' not in workflow:
