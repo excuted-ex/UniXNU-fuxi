@@ -111,6 +111,19 @@ jobs:
           submodules: false
           clean: false
 
+      - name: patch ShengUfs for unixnu partition
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('device/drivers/ShengUfs/RootLayout.h')
+          s = p.read_text()
+          old = 'static const char wanted[] = "userdata";'
+          new = 'static const char wanted[] = "unixnu";'
+          assert old in s, 'RootLayout.h userdata partition lookup not found'
+          p.write_text(s.replace(old, new, 1))
+          print('ShengUfs root partition lookup -> unixnu')
+          PY
+
       - name: select Xcode
         run: |
           XCODE_DEV=""
