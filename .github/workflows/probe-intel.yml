@@ -60,3 +60,63 @@ jobs:
           /usr/bin/unifdef -V 2>&1 | head -1; /usr/bin/bison --version 2>&1 | head -1
           ls /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin | grep -E 'lld|lld-link|ld64' | tr '\n' ' '; echo
           curl -sIL -m 20 https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_x86_64.tar.gz | grep -iE '^HTTP|content-length' | tail -3
+  intel-tools:
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - name: build missing tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/tools/bin" "$HOME/tools/build"
+          cd "$HOME/tools/build"
+          echo "== ipsw"
+          curl -fsSL -o ipsw.tgz https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_x86_64_extras.tar.gz
+          tar xzf ipsw.tgz
+          cp ipsw "$HOME/tools/bin/ipsw"
+          chmod +x "$HOME/tools/bin/ipsw"
+          "$HOME/tools/bin/ipsw" version | head -1
+          echo "== bottles dtc/erofs"
+          curl -fsSL -H 'Authorization: Bearer QQ==' -o dtc.tgz https://ghcr.io/v2/homebrew/core/dtc/blobs/sha256:12e87f7f007759ce7137f039520358afeb48aae1d8f52c4a4bfe5f1acfb4f31c
+          mkdir -p dtc_b erofs_b
+          tar xzf dtc.tgz -C dtc_b
+          curl -fsSL -H 'Authorization: Bearer QQ==' -o erofs.tgz https://ghcr.io/v2/homebrew/core/erofs-utils/blobs/sha256:477efe0142e48843a22a67f19434952502f032e5ed9cf0a4a078249a10a423fc
+          tar xzf erofs.tgz -C erofs_b
+          for b in dtc fdtget fdtput fdtoverlay fdtdump fsck.erofs dump.erofs mkfs.erofs; do
+            f=$(find dtc_b erofs_b -type f -name "$b" 2>/dev/null | head -1 || true)
+            if [ -n "$f" ]; then cp "$f" "$HOME/tools/bin/$b"; chmod +x "$HOME/tools/bin/$b"
+              otool -L "$HOME/tools/bin/$b" | awk '/@@HOMEBREW_PREFIX@@/{gsub(/^[ \t]+/,"",$1); print $1}' | while read -r old; do
+                new="${old/@@HOMEBREW_PREFIX@@//usr/local}"
+                install_name_tool -change "$old" "$new" "$HOME/tools/bin/$b" || true
+              done
+            fi
+          done
+          "$HOME/tools/bin/dtc" --version | head -1
+          "$HOME/tools/bin/fdtget" 2>&1 | head -1 || true
+          "$HOME/tools/bin/fsck.erofs" --version 2>&1 | head -1 || true
+          echo "== mtools"
+          curl -fsSL -o mtools.tgz https://ftp.gnu.org/gnu/mtools/mtools-4.0.50.tar.gz
+          tar xzf mtools.tgz
+          cd mtools-4.0.50
+          ./configure --prefix="$HOME/tools" >/dev/null
+          MAKEINFO=true make -j4 >/dev/null
+          MAKEINFO=true make install >/dev/null
+          "$HOME/tools/bin/mformat" --version | head -1
+          echo "== lld 20.1.8 (llvm@20)"
+          cd "$HOME/tools/build"
+          curl -fsSL -o lld.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/lld-20.1.8.src.tar.xz
+          tar xJf lld.tar.xz
+          LLVM_PREFIX=/usr/local/opt/llvm@20
+          ls "$LLVM_PREFIX/lib/cmake/llvm/LLVMConfig.cmake"
+          time cmake -S lld-20.1.8.src -B lld-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$LLVM_PREFIX/lib/cmake/llvm" -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" -DCMAKE_CXX_COMPILER="$LLVM_PREFIX/bin/clang++" \
+            -DCMAKE_INSTALL_PREFIX="$HOME/tools" >/dev/null
+          time ninja -C lld-build lld -j4
+          cp lld-build/bin/lld "$HOME/tools/bin/lld"
+          ln -sf lld "$HOME/tools/bin/lld-link"
+          "$HOME/tools/bin/lld-link" --version
+      - name: verify
+        run: |
+          ls -la "$HOME/tools/bin"
+          "$HOME/tools/bin/dtc" --version
+          "$HOME/tools/bin/fdtput" --help >/dev/null 2>&1 || true
