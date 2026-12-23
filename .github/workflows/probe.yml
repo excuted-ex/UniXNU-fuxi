@@ -1,0 +1,16 @@
+name: probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: macos-26-intel
+    steps:
+      - name: info
+        run: |
+          sw_vers
+          uname -a
+          sysctl -n hw.ncpu hw.memsize
+          df -h / /System/Volumes/Data /private/var/tmp 2>/dev/null || df -h
+          diskutil info / | grep -iE 'Total|Free|Available|Name|Type' || true
+          ls -la /Applications | grep -i xcode || true
+          xcodebuild -version || true
