@@ -29,3 +29,20 @@ jobs:
         run: |
           brew --prefix openssl@3 2>&1 || true
           ls -la /usr/local/opt/openssl@3/bin/openssl /etc/ssl/cert.pem 2>&1 || true
+  probe26:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - name: info
+        run: |
+          sw_vers; sysctl -n hw.ncpu hw.memsize; df -h / | tail -1
+          ls /usr/local/opt | tr '\n' ' '; echo
+          for p in /usr/local/opt/llvm@20 /usr/local/opt/llvm@18; do
+            if [ -d "$p/bin" ]; then echo "== $p"; ls "$p/bin" | grep -E '^(clang|llvm-lib|llvm-rc|llvm-nm|llvm-objcopy|lld|lld-link|ld64.lld|llvm-ar|llvm-ranlib)$' | tr '\n' ' '; echo; fi
+          done
+          d="/Applications/Xcode_26.6.app/Contents/Developer"; [ -d "$d" ] && { DEVELOPER_DIR="$d" xcodebuild -version; DEVELOPER_DIR="$d" xcrun --sdk iphoneos --show-sdk-version; }
+          which dtc mtools bison unifdef glslang fsck.erofs lld-link llvm-lib llvm-rc ipsw mformat mcopy 2>&1 || true
+      - name: brew dry
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew info --json=v2 dtc lld@21 erofs-utils 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); [print(f['name'], f['versions']['stable'], list(f['bottle'].get('stable',{}).get('files',{}).keys())) for f in d.get('formulae',[])]" 2>&1 || true
