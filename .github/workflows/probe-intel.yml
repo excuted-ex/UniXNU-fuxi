@@ -46,3 +46,17 @@ jobs:
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1
           brew info --json=v2 dtc lld@21 erofs-utils 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); [print(f['name'], f['versions']['stable'], list(f['bottle'].get('stable',{}).get('files',{}).keys())) for f in d.get('formulae',[])]" 2>&1 || true
+  probe26b:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - name: llvm22
+        run: |
+          for p in /usr/local/opt/llvm@22 /usr/local/opt/llvm@20; do
+            echo "== $p"; ls "$p/bin" 2>/dev/null | grep -E 'lld|llvm-lib|llvm-rc|llvm-objcopy|llvm-nm|llvm-ar|clang$' | tr '\n' ' '; echo
+            "$p/bin/clang" --version 2>/dev/null | head -1
+          done
+          echo "== system"; ls /usr/bin | grep -E 'lld|unifdef|bison|mformat|mcopy|fsck.erofs|aea|compression_tool' | tr '\n' ' '; echo
+          /usr/bin/unifdef -V 2>&1 | head -1; /usr/bin/bison --version 2>&1 | head -1
+          ls /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin | grep -E 'lld|lld-link|ld64' | tr '\n' ' '; echo
+          curl -sIL -m 20 https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_x86_64.tar.gz | grep -iE '^HTTP|content-length' | tail -3
