@@ -196,10 +196,25 @@ jobs:
       - name: tools
         run: |
           if [ "${{ runner.environment }}" != "self-hosted" ]; then
-            brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang erofs-utils
-            LLVM_PREFIX=$(brew --prefix llvm)
-            LLD_PREFIX=$(brew --prefix lld)
-            BISON_PREFIX=$(brew --prefix bison)
+            case "${{ inputs.macos_label }}" in
+              *intel*)
+                # macos-26-intel: Xcode 26.6 + llvm@20/22 preinstalled; current Homebrew
+                # has no x86_64 macOS bottles for llvm etc., so install only the missing
+                # tools (ipsw prebuilt, dtc/erofs bottles, mtools + lld from source).
+                bash device/scripts/install-intel-tools.sh "$HOME/tools"
+                export PATH="$HOME/tools/bin:$PATH"
+                echo "$HOME/tools/bin" >> "$GITHUB_PATH"
+                LLVM_PREFIX="/usr/local/opt/llvm@20"
+                LLD_PREFIX="$HOME/tools"
+                BISON_PREFIX="/usr"
+                ;;
+              *)
+                brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang erofs-utils
+                LLVM_PREFIX=$(brew --prefix llvm)
+                LLD_PREFIX=$(brew --prefix lld)
+                BISON_PREFIX=$(brew --prefix bison)
+                ;;
+            esac
           else
             LLVM_PREFIX="/usr/local/opt/llvm"
             LLD_PREFIX="/usr/local/opt/lld"
