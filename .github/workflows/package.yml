@@ -422,6 +422,20 @@ jobs:
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
 
+      - name: prefetch Ath12kWifi sources (retry transient kernel.org errors)
+        working-directory: device
+        run: |
+          if [ ! -d drivers/Ath12kWifi/deps/linux ] || [ ! -d drivers/Ath12kWifi/deps/freebsd ]; then
+            ok=0
+            for attempt in 1 2 3 4 5 6; do
+              rm -rf drivers/Ath12kWifi/deps/linux drivers/Ath12kWifi/deps/freebsd drivers/Ath12kWifi/deps/*.part
+              if python3 drivers/Ath12kWifi/tools/fetch-sources.py; then ok=1; break; fi
+              echo "Ath12kWifi fetch-sources attempt $attempt failed; retrying in 10s"
+              sleep 10
+            done
+            [ "$ok" = 1 ] || { echo "Ath12kWifi source fetch failed after retries" >&2; exit 1; }
+          fi
+
       - name: enable 128-thread resilient IPSW download (self-hosted)
         if: runner.environment == 'self-hosted'
         run: |
