@@ -582,6 +582,7 @@ jobs:
           if-no-files-found: error
           path: |
             ${{ steps.refs.outputs.work_dir }}/userdata/userdata-root-sparse.img
+            ${{ steps.refs.outputs.work_dir }}/userdata/userdata-root.json
 
       - name: failure logs
         if: failure()
