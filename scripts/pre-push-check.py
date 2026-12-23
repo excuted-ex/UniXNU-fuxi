@@ -143,6 +143,12 @@ def check_configs():
     diag_export = (DEVICE / 'package/BootDiagExport.c').read_text()
     if 'unixnu_dpu_ubwc_scanout' not in diag_export:
         raise CheckFailure('BootDiagExport.c must export hw.unixnu_dpu_ubwc_scanout for NativeMetal UBWC 4.0')
+    workflow = (DEVICE / '.github/workflows/package.yml').read_text()
+    if 'CONFIG_XNU_SOURCE_STORAGE_TABLES="userdata"' in defconfig:
+        if 'prepare-fuxi-root-policies.py --os "$OS_PROFILE" --build-tables' not in workflow:
+            raise CheckFailure('package.yml must build the userdata root hash tables (prepare-fuxi-root-policies.py --build-tables)')
+        if '--object OS.vroot=' not in workflow:
+            raise CheckFailure('package.yml must pass --object OS.vroot=/SystemOS.vroot= to "unixnu build userdata" (header-only policies)')
 
     print(f'  OK: kernel_args={len(cmdline)}/1000 B, 16K/4K hybrid, locked 120 Hz, NativeMetal, manifests valid')
 

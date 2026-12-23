@@ -466,7 +466,15 @@ jobs:
         env:
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
         run: |
-          python3 ../UniXNU/unixnu build userdata -D "$(pwd)" --os "$OS_PROFILE"
+          # CONFIG_XNU_SOURCE_STORAGE_TABLES="userdata": the signed policies in
+          # scripts/policies are header-only, so the per-4K-block SHA-256 tables
+          # must be built and embedded as OS.vroot / SystemOS.vroot data objects.
+          python3 scripts/prepare-fuxi-root-policies.py --os "$OS_PROFILE" --build-tables
+          obj_args="--object OS.vroot=../$WORK_DIR/fuxi-root/OS.vroot"
+          if [ -f "../$WORK_DIR/fuxi-root/SystemOS.vroot" ]; then
+            obj_args="$obj_args --object SystemOS.vroot=../$WORK_DIR/fuxi-root/SystemOS.vroot"
+          fi
+          python3 ../UniXNU/unixnu build userdata -D "$(pwd)" --os "$OS_PROFILE" $obj_args
           ROOT_RAW="../$WORK_DIR/userdata/userdata-root.img"
           [ -f "$ROOT_RAW" ] || ROOT_RAW=$(find "../$WORK_DIR/userdata" -maxdepth 2 -name '*.img' | head -n 1)
           [ -n "$ROOT_RAW" ] && [ -f "$ROOT_RAW" ]
