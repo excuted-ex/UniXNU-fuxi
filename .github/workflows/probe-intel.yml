@@ -117,9 +117,10 @@ jobs:
           rm -rf cmake && mv cmake-20.1.8.src cmake
           LLVM_PREFIX=/usr/local/opt/llvm@20
           ls "$LLVM_PREFIX/lib/cmake/llvm/LLVMConfig.cmake"
+          SYSROOT="$(xcrun --show-sdk-path)"
           time cmake -S lld-20.1.8.src -B lld-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_DIR="$LLVM_PREFIX/lib/cmake/llvm" -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
-            -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" -DCMAKE_CXX_COMPILER="$LLVM_PREFIX/bin/clang++" \
+            -DCMAKE_OSX_SYSROOT="$SYSROOT" -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
             -DCMAKE_INSTALL_PREFIX="$HOME/tools" >/dev/null
           time ninja -C lld-build lld -j4
           cp lld-build/bin/lld "$HOME/tools/bin/lld"
