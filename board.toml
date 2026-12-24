@@ -251,6 +251,12 @@ appsync = true
 apple_auth_compat = true
 cellular = true
 
+# Keep A740 1x compositor render passes in on-chip GMEM instead of demoting
+# almost every backboardd pass to system memory (96% SYSMEM measured on build 7,
+# causing high LPDDR5X traffic, GPU frame spikes and ~47 C battery under UI/video).
+[payload.runtime.launchd_job_environment."com.apple.backboardd"]
+NATIVE_METAL_PREFER_GMEM_1X = "1"
+
 [payload.install]
 title = "Install and boot"
 confirm = "ERASE all iOS user data and install again?"
