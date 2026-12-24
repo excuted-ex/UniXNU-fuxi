@@ -198,7 +198,8 @@ jobs:
         if: runner.environment != 'self-hosted' && contains(inputs.macos_label, 'intel')
         with:
           path: ~/tools
-          key: fuxi-intel-tools-v1
+          key: fuxi-intel-tools-v2
+          restore-keys: fuxi-intel-tools-
 
       - name: tools
         run: |
@@ -542,7 +543,7 @@ jobs:
         if: always() && runner.environment != 'self-hosted' && contains(inputs.macos_label, 'intel') && steps.intel-tools-cache.outputs.cache-hit != 'true'
         with:
           path: ~/tools
-          key: fuxi-intel-tools-v1
+          key: fuxi-intel-tools-v2
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.firmware-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.firmware == 'true'

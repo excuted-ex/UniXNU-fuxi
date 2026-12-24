@@ -49,6 +49,22 @@ if [ ! -x "$TOOLS/bin/dtc" ] || [ ! -x "$TOOLS/bin/fdtget" ] || [ ! -x "$TOOLS/b
   rm -rf dtc_b erofs_b dtc.tgz erofs.tgz
 fi
 
+if [ ! -x "$TOOLS/bin/bison" ]; then
+  echo "== bison 3.8.2 (source; /usr/bin/bison 2.3 is too old for Mesa IR3)"
+  curl -fsSL -o bison.tar.xz https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz
+  rm -rf bison-3.8.2
+  tar xJf bison.tar.xz
+  M4_BIN="$(command -v m4 || true)"
+  [ -x /usr/local/opt/m4/bin/m4 ] && M4_BIN=/usr/local/opt/m4/bin/m4
+  (
+    cd bison-3.8.2
+    M4="$M4_BIN" ./configure --prefix="$TOOLS" >/dev/null
+    MAKEINFO=true M4="$M4_BIN" make -j"$(sysctl -n hw.ncpu)" >/dev/null
+    MAKEINFO=true make install >/dev/null
+  )
+  rm -rf bison-3.8.2 bison.tar.xz
+fi
+
 if [ ! -x "$TOOLS/bin/mformat" ]; then
   echo "== mtools 4.0.50 (source)"
   curl -fsSL -o mtools.tgz https://ftp.gnu.org/gnu/mtools/mtools-4.0.50.tar.gz
@@ -90,4 +106,5 @@ ln -sf "$LLVM_PREFIX/bin/llvm-nm" "$TOOLS/bin/llvm-nm"
 "$TOOLS/bin/dtc" --version | head -1
 "$TOOLS/bin/fsck.erofs" --version 2>&1 | head -1 || true
 "$TOOLS/bin/mformat" --version | head -1
+"$TOOLS/bin/bison" --version | head -1
 "$TOOLS/bin/ld.lld" --version | head -1
