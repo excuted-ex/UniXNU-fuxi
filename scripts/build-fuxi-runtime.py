@@ -284,6 +284,8 @@ def build_apple_auth_store(device, work, pagesize):
                  daemons_dir / 'org.unixnu.anisetted.plist')
 
     built_bins = ['unixnu-anisetted']
+    fp_engines_dir = None
+    fp_engines_files = []
     if os.environ.get('UNIXNU_ENABLE_SAPD') == '1':
         sapd_bin = bin_dir / 'unixnu-sapd'
         run(sys.executable, auth_dir / 'sapd/scripts/build-sapd.py',
@@ -291,9 +293,27 @@ def build_apple_auth_store(device, work, pagesize):
             '--output', sapd_bin,
             '--pagesize', str(pagesize),
             '--sign')
-        shutil.copy2(auth_dir / 'sapd/org.unixnu.sapd.plist',
-                     daemons_dir / 'org.unixnu.sapd.plist')
+        sapd_plist = (auth_dir / 'sapd/org.unixnu.sapd.plist').read_bytes()
+        plist_lib_dir = b'/private/var/db/unixnu-auth/fp-engines'
+        if sapd_plist.count(plist_lib_dir) != 1:
+            raise SystemExit('org.unixnu.sapd.plist --lib-dir anchor mismatch')
+        # Addon files are installed under /private/var/ngpu; point sapd at the staged engines.
+        (daemons_dir / 'org.unixnu.sapd.plist').write_bytes(
+            sapd_plist.replace(plist_lib_dir, b'/private/var/ngpu/fp-engines'))
         built_bins.append('unixnu-sapd')
+
+        fp_src = Path(os.environ.get('FUXI_FP_ENGINES_DIR') or (device / '.cache/fp-engines'))
+        fp_engines_files = ['libCoreFP.so', 'libstoreapi.so']
+        fp_engines_files.append('AOSKit_x86_64.zlib' if (fp_src / 'AOSKit_x86_64.zlib').is_file()
+                                else 'AOSKit_x86_64')
+        missing = [name for name in fp_engines_files if not (fp_src / name).is_file()]
+        if missing:
+            raise SystemExit(
+                f'UNIXNU_ENABLE_SAPD=1 requires FairPlay engines in {fp_src}: missing {", ".join(missing)}')
+        fp_engines_dir = stage / 'fp-engines'
+        fp_engines_dir.mkdir(parents=True, exist_ok=True)
+        for name in fp_engines_files:
+            shutil.copy2(fp_src / name, fp_engines_dir / name)
 
     return {
         'lib_dir': compat_out / 'lib',
@@ -301,6 +321,8 @@ def build_apple_auth_store(device, work, pagesize):
         'daemons_dir': daemons_dir,
         'binaries': built_bins,
         'compat': json.loads((compat_out / 'report.json').read_text()),
+        'fp_engines_dir': fp_engines_dir,
+        'fp_engines': fp_engines_files,
     }
 
 
@@ -601,6 +623,11 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
             h.update(b'D\0' + entry.relative_to(device).as_posix().encode() + b'\0')
             _hash_path(h, device, entry)
 
+    fp_engines = Path(os.environ.get('FUXI_FP_ENGINES_DIR') or (device / '.cache/fp-engines'))
+    if fp_engines.is_dir():
+        h.update(b'P\0')
+        _hash_path(h, fp_engines, fp_engines)
+
     nm_dir = _find_native_metal_dir(device)
     if nm_dir is not None:
         for name in ('Cargo.lock', 'Cargo.toml', 'objc', 'cpp', 'rust', 'schema'):
@@ -751,15 +778,18 @@ def main():
         if request.get('apple_auth_compat', True) and addon is not None:
             auth_res = build_apple_auth_store(device, work, pagesize)
             candidate = work / 'apple-auth-addon.bin'
-            script('addon-add-dir.py', addon, candidate,
-                   'lib', auth_res['lib_dir'],
-                   'bin', auth_res['bin_dir'])
+            auth_addon_dirs = ['lib', auth_res['lib_dir'], 'bin', auth_res['bin_dir']]
+            if auth_res.get('fp_engines_dir') is not None:
+                auth_addon_dirs += ['fp-engines', auth_res['fp_engines_dir']]
+            script('addon-add-dir.py', addon, candidate, *auth_addon_dirs)
             addon = out / 'gpuaddon.bin'
             candidate.replace(addon)
             owner_daemon_dirs.append(auth_res['daemons_dir'])
             summary['apple_auth_store'] = {
                 'binaries': auth_res['binaries'],
                 'compat': auth_res['compat'],
+                'enable_sapd': os.environ.get('UNIXNU_ENABLE_SAPD', '0') == '1',
+                'fp_engines': auth_res['fp_engines'],
             }
 
         # 4. QcomCellularAgent (fuxi-cellular LaunchDaemon + Mav25 preboot manifest/apticket fallback).

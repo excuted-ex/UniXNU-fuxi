@@ -478,9 +478,30 @@ jobs:
           print('Patched runner-local ipsw.py: 128 threads, 12 retries, 300s range budget')
           PY
 
+      - uses: actions/cache/restore@v4
+        id: fp-engines-cache
+        if: runner.environment != 'self-hosted'
+        with:
+          path: device/.cache/fp-engines
+          key: fuxi-fp-engines-v1-${{ hashFiles('device/scripts/fetch-fp-engines.py', 'device/drivers/AppleAuthStore/sapd/scripts/fetch-aoskit.py', 'device/drivers/AppleAuthStore/sapd/scripts/extract-fp-engines.py') }}
+          restore-keys: fuxi-fp-engines-v1-
+
+      - uses: actions/cache/restore@v4
+        id: unicorn-cache
+        if: runner.environment != 'self-hosted'
+        with:
+          path: ${{ steps.refs.outputs.work_dir }}/tree/.cache/unicorn-ios
+          key: fuxi-unicorn-ios-dual-v3-${{ runner.arch }}-${{ hashFiles('device/drivers/AppleAuthStore/sapd/scripts/build-sapd.py') }}
+          restore-keys: fuxi-unicorn-ios-dual-v3-${{ runner.arch }}-
+
+      - name: fetch FairPlay engines (Apple Music arm64-v8a + AOSKit)
+        run: python3 device/scripts/fetch-fp-engines.py --output device/.cache/fp-engines --cache-dir device/.cache/fp-engines-src
+
       - name: package
         working-directory: device
         env:
+          UNIXNU_ENABLE_SAPD: "1"
+          FUXI_FP_ENGINES_DIR: ${{ github.workspace }}/device/.cache/fp-engines
           UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
           UNIXNU_DATA_GIB: ${{ inputs.data_size_gib }}
           UNIXNU_IOS_AIR_CACHE: ${{ inputs.ios_air_cache && '1' || '0' }}
@@ -537,6 +558,8 @@ jobs:
             [ -f "$WORK_DIR/tree/build/mesa-tu-ios27/build.ninja" ] && [ -f "$WORK_DIR/tree/build/mesa-tu-ios27.cross" ] && echo "runtime_deps=true" || echo "runtime_deps=false"
             [ -f "$WORK_DIR/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json" ] && echo "xnu=true" || echo "xnu=false"
             [ -f "uefi-fuxi/Build/fuxiPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd" ] && echo "uefi=true" || echo "uefi=false"
+            [ -f "device/.cache/fp-engines/libCoreFP.so" ] && [ -f "device/.cache/fp-engines/libstoreapi.so" ] && [ -f "device/.cache/fp-engines/AOSKit_x86_64.zlib" ] && echo "fp_engines=true" || echo "fp_engines=false"
+            [ -f "$WORK_DIR/tree/.cache/unicorn-ios/libunicorn_all.a" ] && echo "unicorn=true" || echo "unicorn=false"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/save@v4
@@ -550,6 +573,18 @@ jobs:
         with:
           path: device/.cache/firmware
           key: fuxi-firmware-v2-OS3.0.310.0-${{ hashFiles('device/scripts/extract-fuxi-firmware.py', 'device/firmware/wcn7850/manifest.json') }}
+
+      - uses: actions/cache/save@v4
+        if: always() && runner.environment != 'self-hosted' && steps.fp-engines-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.fp_engines == 'true'
+        with:
+          path: device/.cache/fp-engines
+          key: fuxi-fp-engines-v1-${{ hashFiles('device/scripts/fetch-fp-engines.py', 'device/drivers/AppleAuthStore/sapd/scripts/fetch-aoskit.py', 'device/drivers/AppleAuthStore/sapd/scripts/extract-fp-engines.py') }}
+
+      - uses: actions/cache/save@v4
+        if: always() && runner.environment != 'self-hosted' && steps.unicorn-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.unicorn == 'true'
+        with:
+          path: ${{ steps.refs.outputs.work_dir }}/tree/.cache/unicorn-ios
+          key: fuxi-unicorn-ios-dual-v3-${{ runner.arch }}-${{ hashFiles('device/drivers/AppleAuthStore/sapd/scripts/build-sapd.py') }}
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.apple-auth-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.apple_auth == 'true'
