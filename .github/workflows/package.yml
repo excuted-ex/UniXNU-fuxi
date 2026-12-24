@@ -25,6 +25,10 @@ on:
         description: "UniXNU core ref (empty: match this branch if it exists on UniXNU/UniXNU, else main)"
         type: string
         default: ""
+      nativemetal_ref:
+        description: "UniXNU/NativeMetal ref (empty: pinned SHA 0389d5f)"
+        type: string
+        default: ""
       init_data:
         description: "Create a NEW installation Data seed if no saved seed exists"
         type: boolean
@@ -69,6 +73,7 @@ jobs:
         id: refs
         env:
           INPUT_UNIXNU_REF: ${{ inputs.unixnu_ref }}
+          INPUT_NATIVEMETAL_REF: ${{ inputs.nativemetal_ref }}
           BRANCH_NAME: ${{ github.ref_name }}
         run: |
           resolve_ref() {
@@ -85,7 +90,7 @@ jobs:
             fi
           }
           UNIXNU_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_UNIXNU_REF")
-          NATIVEMETAL_REF=$(resolve_ref "UniXNU/NativeMetal" "")
+          NATIVEMETAL_REF="${INPUT_NATIVEMETAL_REF:-0389d5fdb4c1875636ea702c91396a204ecc29da}"
           {
             echo "unixnu_ref=$UNIXNU_REF"
             echo "nativemetal_ref=$NATIVEMETAL_REF"
@@ -162,6 +167,7 @@ jobs:
             "$CACHE_ROOT/uefi-build" \
             "$CACHE_ROOT/ath12k-deps" \
             "$CACHE_ROOT/iris-deps" \
+            "$CACHE_ROOT/dropbear" \
             device/.cache \
             UniXNU/.cache
           if [ -d "$CACHE_ROOT/out/ipsw" ] && [ ! -L "$CACHE_ROOT/out/ipsw" ]; then
@@ -169,10 +175,11 @@ jobs:
             rm -rf "$CACHE_ROOT/out/ipsw"
           fi
           ln -sfn "$CACHE_ROOT/ipsw" "$CACHE_ROOT/out/ipsw"
-          rm -rf UniXNU/out device/.cache/firmware UniXNU/.cache/apple-auth-deps NativeMetal/target uefi-fuxi/Build \
+          rm -rf UniXNU/out device/.cache/firmware device/.cache/dropbear UniXNU/.cache/apple-auth-deps NativeMetal/target uefi-fuxi/Build \
             device/drivers/Ath12kWifi/deps device/drivers/QcomIris/deps
           ln -s "$CACHE_ROOT/out" UniXNU/out
           ln -s "$CACHE_ROOT/firmware" device/.cache/firmware
+          ln -s "$CACHE_ROOT/dropbear" device/.cache/dropbear
           ln -s "$CACHE_ROOT/apple-auth-deps" UniXNU/.cache/apple-auth-deps
           ln -s "$CACHE_ROOT/nativemetal-target" NativeMetal/target
           ln -s "$CACHE_ROOT/uefi-build" uefi-fuxi/Build
@@ -190,7 +197,7 @@ jobs:
               break
             fi
           done
-          [ -f "$CACHE_ROOT/firmware/fuxi/a740_zap.mbn" ] && echo "has_firmware=true" >> "$GITHUB_OUTPUT" || echo "has_firmware=false" >> "$GITHUB_OUTPUT"
+          [ -f "$CACHE_ROOT/firmware/fuxi/a740_zap.mbn" ] && [ -f "$CACHE_ROOT/firmware/fuxi/CAMERA_ICP.mbn" ] && echo "has_firmware=true" >> "$GITHUB_OUTPUT" || echo "has_firmware=false" >> "$GITHUB_OUTPUT"
           [ -f "$CACHE_ROOT/out/${WORK_DIR#UniXNU/out/}/runtime/data.dbr" ] && echo "has_data_seed=true" >> "$GITHUB_OUTPUT" || echo "has_data_seed=false" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@v4
@@ -553,7 +560,7 @@ jobs:
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
         run: |
           {
-            [ -f "device/.cache/firmware/fuxi/a740_zap.mbn" ] && echo "firmware=true" || echo "firmware=false"
+            [ -f "device/.cache/firmware/fuxi/a740_zap.mbn" ] && [ -f "device/.cache/firmware/fuxi/CAMERA_ICP.mbn" ] && echo "firmware=true" || echo "firmware=false"
             [ -f "UniXNU/.cache/apple-auth-deps/libmbedcrypto.a" ] && echo "apple_auth=true" || echo "apple_auth=false"
             [ -f "$WORK_DIR/tree/build/mesa-tu-ios27/build.ninja" ] && [ -f "$WORK_DIR/tree/build/mesa-tu-ios27.cross" ] && echo "runtime_deps=true" || echo "runtime_deps=false"
             [ -f "$WORK_DIR/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json" ] && echo "xnu=true" || echo "xnu=false"

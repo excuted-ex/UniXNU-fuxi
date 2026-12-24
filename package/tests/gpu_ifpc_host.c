@@ -14,8 +14,13 @@ struct mock_gpu {
     uint32_t keepalive;
     uint32_t gpu_reg_val;
     int oob_wake_ok;
+    int oob_skip_set;
+    int oob_held;
+    int wake_on_drop_edge;
+    int recollapse_without_oob;
     unsigned oob_acquires;
     unsigned oob_releases;
+    unsigned oob_release_calls;
     unsigned ahb_clears;
     uint32_t last_ahb_clear_mask;
     unsigned clear_while_fenced;
@@ -23,8 +28,14 @@ struct mock_gpu {
     unsigned fence_polls;
     unsigned gpu_reads;
     unsigned gpu_writes;
+    unsigned gpu_writes_landed;
     unsigned keepalive_ons;
     unsigned keepalive_offs;
+    unsigned seq;
+    unsigned oob_acquire_seq;
+    unsigned gx_read_seq;
+    unsigned gx_write_land_seq;
+    unsigned oob_release_seq;
 };
 
 static int mock_read_gmu(void *cookie, uint32_t reg, uint32_t *out) {
@@ -32,9 +43,18 @@ static int mock_read_gmu(void *cookie, uint32_t reg, uint32_t *out) {
     if (reg == SHENG_GMU_REG_GX_STATUS) *out = m->gx_status;
     else if (reg == SHENG_GMU_REG_AHB_FENCE_STATUS) *out = m->ahb_status;
     else if (reg == SHENG_GMU_REG_AO_AHB_FENCE_CTRL) {
+        if (m->recollapse_without_oob && !m->oob_held && m->fence_ctrl != 0u) {
+            /* Simulates GX waking momentarily so poll sees fence_ctrl==0 && gx==0,
+             * then re-collapsing via 300 us IFPC hysteresis on the retry write. */
+            m->fence_ctrl = 0u;
+            m->gx_status = 0u;
+        }
         if (m->fence_open_after_polls > 0u) {
             m->fence_polls++;
-            if (m->fence_polls >= m->fence_open_after_polls) m->fence_ctrl = 0u;
+            if (m->fence_polls >= m->fence_open_after_polls) {
+                m->fence_ctrl = 0u;
+                m->gx_status = 0u;
+            }
         }
         *out = m->fence_ctrl;
     } else *out = 0u;
@@ -60,14 +80,34 @@ static int mock_read_gpu(void *cookie, uint32_t reg, uint32_t *out) {
     struct mock_gpu *m = (struct mock_gpu *)cookie;
     (void)reg;
     m->gpu_reads++;
+    m->gx_read_seq = ++m->seq;
     *out = m->gpu_reg_val;
     return 0;
 }
 
 static int mock_write_gpu(void *cookie, uint32_t reg, uint32_t val) {
     struct mock_gpu *m = (struct mock_gpu *)cookie;
-    (void)reg;
+    const uint32_t drop_bit = (reg >= 0x8a0u && reg <= 0x8d2u) ? 0x2u : 0x1u;
     m->gpu_writes++;
+    if (m->recollapse_without_oob && !m->oob_held) {
+        /* 300 us IFPC hysteresis re-collapses GX right as the lockless write hits AHB. */
+        m->fence_ctrl = 1u;
+        m->gx_status = 0x3u;
+        m->ahb_status |= drop_bit;
+        return 0;
+    }
+    if (m->fence_ctrl != 0u) {
+        const int had_drop = (m->ahb_status & drop_bit) != 0u;
+        m->ahb_status |= drop_bit;
+        if (m->wake_on_drop_edge && !had_drop && m->fence_open_after_polls == 0u) {
+            /* Fresh 0->1 edge on WRITEDROPPED wakes GMU after 20 polls (~200 us). */
+            m->fence_polls = 0u;
+            m->fence_open_after_polls = 20u;
+        }
+        return 0;
+    }
+    m->gpu_writes_landed++;
+    m->gx_write_land_seq = ++m->seq;
     m->gpu_reg_val = val;
     return 0;
 }
@@ -78,19 +118,26 @@ static void mock_delay_us(void *cookie, unsigned us) { (void)cookie; (void)us; }
 static int mock_oob_acquire(void *cookie, int *did_set_oob) {
     struct mock_gpu *m = (struct mock_gpu *)cookie;
     m->oob_acquires++;
+    m->oob_acquire_seq = ++m->seq;
     if (!m->oob_wake_ok) {
         if (did_set_oob) *did_set_oob = 0;
         return -2;
     }
     m->gx_status = 0u;
     m->fence_ctrl = 0u;
-    if (did_set_oob) *did_set_oob = 1;
+    m->oob_held = 1;
+    if (did_set_oob) *did_set_oob = m->oob_skip_set ? 0 : 1;
     return 0;
 }
 
 static void mock_oob_release(void *cookie, int did_set_oob) {
     struct mock_gpu *m = (struct mock_gpu *)cookie;
-    if (did_set_oob) m->oob_releases++;
+    m->oob_release_calls++;
+    m->oob_held = 0;
+    if (did_set_oob) {
+        m->oob_releases++;
+        m->oob_release_seq = ++m->seq;
+    }
 }
 
 int main(void) {
@@ -110,7 +157,9 @@ int main(void) {
         .oob_release = mock_oob_release,
     };
 
-    /* 1. Sticky historical drop bits (0x3 in 0x23b13) while GX is live & unfenced MUST NOT poison fenced_read! */
+    /* 1. Sticky historical drop bits (0x3 in 0x23b13) while GX is live & unfenced MUST NOT poison fenced_read,
+     *    AND thread-context fenced_read MUST STILL acquire ACKed OOB_GPU_SET strictly BEFORE reading GX
+     *    (prevents fx_t14 GMU GX-collapse-mid-read GPU_NOC bus hang -> TZ FIQ hard reset). */
     {
         struct mock_gpu m = {
             .gx_status = 0u,
@@ -124,9 +173,27 @@ int main(void) {
         assert(sheng_gpu_ifpc_fenced_read(&guard_ops, &m, &ka, 0x0210u * 4u, &out) == 0);
         assert(out == 0x12345678u);
         assert(m.gpu_reads == 1u);
-        assert(m.oob_acquires == 0u);
+        assert(m.oob_acquires == 1u && m.oob_releases == 1u);
+        assert(m.oob_acquire_seq > 0u && m.oob_acquire_seq < m.gx_read_seq && m.gx_read_seq < m.oob_release_seq);
         assert(m.keepalive == 0u && m.keepalive_ons == 1u && m.keepalive_offs == 1u);
         assert(sheng_gpu_ifpc_keepalive_refcount(&ka) == 0u);
+    }
+
+    /* 1b. Even if gx_status momentarily reads 0, OOB_GPU_SET failure MUST fail closed with ZERO GX reads! */
+    {
+        struct mock_gpu m = {
+            .gx_status = 0u,
+            .ahb_status = 0u,
+            .fence_ctrl = 0u,
+            .gpu_reg_val = 0x55aa55aau,
+            .oob_wake_ok = 0,
+        };
+        sheng_gpu_ifpc_keepalive_t ka = {0};
+        uint32_t out = 0xdeadbeefu;
+        assert(sheng_gpu_ifpc_fenced_read(&guard_ops, &m, &ka, 0x08a0u, &out) < 0);
+        assert(out == 0u && m.gpu_reads == 0u);
+        assert(m.oob_acquires == 1u && m.oob_releases == 0u);
+        assert(m.keepalive == 0u && m.keepalive_ons == 0u && sheng_gpu_ifpc_keepalive_refcount(&ka) == 0u);
     }
 
     /* 2. Collapsed GX (0x3) with sticky 0x23b13 -> wakes via OOB_GPU_SET WITHOUT clearing 0x23b14=0x7, reads GX, releases OOB+KA. */
@@ -214,11 +281,20 @@ int main(void) {
         assert(res.gx_readable == 0 && res.keep_ifpc_active == 1);
     }
 
-    /* 5. Load-gated IFPC pause/resume hysteresis + immediate panel_off resume. */
+    /* 5. Load-gated IFPC pause/resume hysteresis + light-compositor 500 ms resume + immediate panel_off resume. */
     assert(sheng_gpu_ifpc_should_pause(5u, 1u, 100u, 0, 0, 0, 0) == 1);
     assert(sheng_gpu_ifpc_should_pause(1u, 1u, 50u, 0, 0, 100000000ull, 1) == 1);
     assert(sheng_gpu_ifpc_should_pause(1u, 1u, 50u, 0, 0, 200000000ull, 1) == 0);
     assert(sheng_gpu_ifpc_should_pause(8u, 1u, 900u, 1, 1, 0, 1) == 0);
+    /* Sustained 1-2% busy 120 Hz compositor (quiet_ns == 0) resumes IFPC at light_ns >= 500 ms and stays resumed. */
+    assert(sheng_gpu_ifpc_should_pause_ex(1u, 1u, 20u, 0, 0, 0ull, 499000000ull, 1) == 1);
+    assert(sheng_gpu_ifpc_should_pause_ex(1u, 1u, 20u, 0, 0, 0ull, 500000000ull, 1) == 0);
+    assert(sheng_gpu_ifpc_should_pause_ex(2u, 1u, 79u, 0, 0, 0ull, 500000000ull, 1) == 0);
+    assert(sheng_gpu_ifpc_should_pause_ex(1u, 1u, 20u, 0, 0, 0ull, 500000000ull, 0) == 0);
+    /* Busy >= 80 pm, cur_level >= 3, or active_render == 1 must NOT resume via light_ns. */
+    assert(sheng_gpu_ifpc_should_pause_ex(1u, 1u, 80u, 0, 0, 0ull, 900000000ull, 1) == 1);
+    assert(sheng_gpu_ifpc_should_pause_ex(3u, 1u, 20u, 0, 0, 0ull, 900000000ull, 1) == 1);
+    assert(sheng_gpu_ifpc_should_pause_ex(1u, 1u, 20u, 1, 0, 0ull, 900000000ull, 1) == 1);
 
     /* 6. irq_poll_fence waits up to 500 us (A740 GMU IFPC wake takes ~200-400 us). */
     {
@@ -234,6 +310,7 @@ int main(void) {
             .ahb_status = 0x3u, /* both bit 0 and bit 1 initially set */
             .fence_ctrl = 1u,
             .fence_open_after_polls = 25u,
+            .oob_wake_ok = 1,
         };
         uint32_t retries = 0u;
         assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0x42u, 0x1u, &retries) == 0);
@@ -241,21 +318,143 @@ int main(void) {
         assert(m.clear_while_fenced == 0u);
         assert(m.last_ahb_clear_mask == 0x1u);
         assert(m.ahb_status == 0x2u); /* bit 1 untouched */
-        assert(m.gpu_writes == 2u && m.gpu_reg_val == 0x42u);
+        assert(m.gpu_writes == 2u && m.gpu_writes_landed == 1u && m.gpu_reg_val == 0x42u);
+        assert(m.oob_acquires == 0u && m.oob_releases == 0u);
     }
 
-    /* 7b. fenced_write_safe bounded timeout (<=10 retries, never writes into closed fence). */
+    /* 7a. Normal awake fast-path lands in 1 write with 0 retries and 0 OOB calls. */
+    {
+        struct mock_gpu m = {
+            .gx_status = 0u,
+            .ahb_status = 0u,
+            .fence_ctrl = 0u,
+            .oob_wake_ok = 1,
+        };
+        uint32_t retries = 99u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0x1234u, 0x1u, &retries) == 0);
+        assert(retries == 0u);
+        assert(m.gpu_writes == 1u && m.gpu_writes_landed == 1u && m.gpu_reg_val == 0x1234u);
+        assert(m.ahb_clears == 0u && m.oob_acquires == 0u && m.oob_releases == 0u);
+    }
+
+    /* 7b. Stale WRITEDROPPED0 suppressing initial edge wakes on re-kick edge in fast loop without OOB. */
+    {
+        struct mock_gpu m = {
+            .gx_status = 0x3u,
+            .ahb_status = 0x1u,
+            .fence_ctrl = 1u,
+            .wake_on_drop_edge = 1,
+            .oob_wake_ok = 1,
+        };
+        uint32_t retries = 0u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0x99u, 0x1u, &retries) == 0);
+        assert(retries == 2u);
+        assert(m.gpu_writes_landed == 1u && m.gpu_reg_val == 0x99u);
+        assert(m.ahb_status == 0u && m.fence_ctrl == 0u && m.gx_status == 0u);
+        assert(m.oob_acquires == 0u && m.oob_releases == 0u);
+    }
+
+    /* 7c. fx_t19 regression: GX collapsed & stale WRITEDROPPED0 prevents auto-wake -> escalates to
+     *     GMU_OOB_GPU_SET, wakes GX, clears ONLY drop_mask, lands CP_RB_WPTR & preempt reg cleanly,
+     *     releases OOB, and returns 0. */
+    {
+        struct mock_gpu m = {
+            .gx_status = 0x3u,
+            .ahb_status = 0x3u, /* bit 0 + bit 1 both set */
+            .fence_ctrl = 0x1u,
+            .oob_wake_ok = 1,
+        };
+        uint32_t retries = 0u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0x5678u, 0x1u, &retries) == 0);
+        assert(m.oob_acquires == 1u && m.oob_releases == 1u && m.oob_release_calls == 1u);
+        assert(m.oob_acquire_seq > 0u && m.oob_acquire_seq < m.gx_write_land_seq &&
+               m.gx_write_land_seq < m.oob_release_seq);
+        assert(m.last_ahb_clear_mask == 0x1u);
+        assert(m.ahb_status == 0x2u); /* bit 1 untouched */
+        assert(m.gpu_writes_landed == 1u && m.gpu_reg_val == 0x5678u);
+        assert(m.fence_ctrl == 0u && m.gx_status == 0u);
+    }
+    {
+        /* Same OOB fallback for preemption trigger register 0x8a0 (drop_mask = 0x2). */
+        struct mock_gpu m = {
+            .gx_status = 0x3u,
+            .ahb_status = 0x3u,
+            .fence_ctrl = 0x1u,
+            .oob_wake_ok = 1,
+        };
+        uint32_t retries = 0u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x08a0u, 0x341u, 0x2u, &retries) == 0);
+        assert(m.oob_acquires == 1u && m.oob_releases == 1u);
+        assert(m.last_ahb_clear_mask == 0x2u);
+        assert(m.ahb_status == 0x1u); /* bit 0 untouched */
+        assert(m.gpu_writes_landed == 1u && m.gpu_reg_val == 0x341u);
+    }
+
+    /* 7d. 300 us IFPC hysteresis race: GX re-collapses between poll and retry write while lockless ->
+     *     OOB fallback holds GX awake and lands the write cleanly with 0. */
     {
         struct mock_gpu m = {
             .gx_status = 0x3u,
             .ahb_status = 0x1u,
             .fence_ctrl = 0x1u,
+            .recollapse_without_oob = 1,
+            .oob_wake_ok = 1,
+        };
+        uint32_t retries = 0u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0xbeefu, 0x1u, &retries) == 0);
+        assert(m.oob_acquires == 1u && m.oob_releases == 1u);
+        assert(m.oob_acquire_seq > 0u && m.oob_acquire_seq < m.gx_write_land_seq &&
+               m.gx_write_land_seq < m.oob_release_seq);
+        assert(m.gpu_writes_landed == 1u && m.gpu_reg_val == 0xbeefu);
+        assert(m.ahb_status == 0u && m.fence_ctrl == 0u);
+    }
+
+    /* 7e. Non-sleepable context (oob_acquire == NULL): bounded retries without OOB, returns -3 cleanly. */
+    {
+        struct sheng_gpu_ifpc_guard_ops nosleep_ops = guard_ops;
+        nosleep_ops.oob_acquire = NULL;
+        nosleep_ops.oob_release = NULL;
+        struct mock_gpu m = {
+            .gx_status = 0x3u,
+            .ahb_status = 0x1u,
+            .fence_ctrl = 0x1u,
+            .oob_wake_ok = 1,
+        };
+        uint32_t retries = 0u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&nosleep_ops, &m, 0x0807u, 0x77u, 0x1u, &retries) == -3);
+        assert(retries == 4u);
+        assert(m.oob_acquires == 0u && m.oob_releases == 0u);
+        assert(m.gpu_writes == 4u && m.gpu_writes_landed == 0u); /* bounded, never 200 blind writes */
+    }
+
+    /* 7f. OOB fallback failure (oob_wake_ok == 0) returns -3 cleanly without calling oob_release. */
+    {
+        struct mock_gpu m = {
+            .gx_status = 0x3u,
+            .ahb_status = 0x1u,
+            .fence_ctrl = 0x1u,
+            .oob_wake_ok = 0,
         };
         uint32_t retries = 0u;
         assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0x77u, 0x1u, &retries) == -3);
-        assert(retries == 10u);
-        assert(m.gpu_writes == 1u); /* only initial trigger write, never 200 blind writes */
-        assert(m.clear_while_fenced == 0u && m.ahb_clears == 0u);
+        assert(m.oob_acquires == 1u && m.oob_releases == 0u && m.oob_release_calls == 0u);
+        assert(m.gpu_writes_landed == 0u);
+    }
+
+    /* 7g. OOB acquire succeeds with did_set_oob == 0 (IFPC already disabled under gIfpc.lock) ->
+     *     still invokes oob_release(cookie, 0) to unlock gIfpc.lock and lands write cleanly. */
+    {
+        struct mock_gpu m = {
+            .gx_status = 0x3u,
+            .ahb_status = 0x1u,
+            .fence_ctrl = 0x1u,
+            .oob_wake_ok = 1,
+            .oob_skip_set = 1,
+        };
+        uint32_t retries = 0u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0xcafeu, 0x1u, &retries) == 0);
+        assert(m.oob_acquires == 1u && m.oob_releases == 0u && m.oob_release_calls == 1u);
+        assert(m.gpu_writes_landed == 1u && m.gpu_reg_val == 0xcafeu);
     }
 
     /* 8. Refcounted keepalive across nested load-pause + IRQ holder. */

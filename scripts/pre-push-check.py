@@ -83,10 +83,12 @@ def check_configs():
     cmdline = ' '.join(kernel_args)
     if len(cmdline) >= 1000:
         raise CheckFailure(f'board.toml kernel_args too long: {len(cmdline)} bytes (limit < 1000)')
-    for required in ('vsync=120', 'vsync-fixed=1', 'dpu-scanout=2', 'dpu-ubwc=2', 'dpu-vblank=1',
+    for required in ('vsync=120', 'dpu-scanout=2', 'dpu-ubwc=2', 'dpu-vblank=1',
                      'audio=12', 'haptics=1', 'cam=1', 'sensors=1', 'modem=1', 'aks=1', 'aks-data-identity=2'):
         if required not in kernel_args:
             raise CheckFailure(f'board.toml kernel_args missing required switch: {required}')
+    if 'vsync-fixed=1' in kernel_args:
+        raise CheckFailure('board.toml kernel_args must not force vsync-fixed=1 (blocks CoreAnimation VRR step-down)')
 
     fixup_re = re.compile(r'^[A-Za-z0-9._-]+,[0-9a-fA-F]+,[0-9a-fA-F]{8},[0-9a-fA-F]{8}$')
     for fx in board['payload'].get('text_fixups', []):
@@ -139,6 +141,11 @@ def check_configs():
         raise CheckFailure('fuxi-owner-skip-launch-constraints.patch duplicates UniXNU zzyc-owner-skip-launch-constraints.patch')
     if 'fuxi-swapin-io-priority.patch' not in series_text.splitlines():
         raise CheckFailure('patches/xnu/series must include fuxi-swapin-io-priority.patch for Freezer thaw I/O priority')
+    if 'fuxi-jetpack-cache-sandbox.patch' not in series_text.splitlines():
+        raise CheckFailure('patches/xnu/series must include fuxi-jetpack-cache-sandbox.patch for AppStore/Music JetPackCache read access')
+    fw_tools = rt.get('firmware_tools', [])
+    if 'scripts/stage-camera-firmware.py' not in fw_tools:
+        raise CheckFailure('board.toml [payload.runtime].firmware_tools must include scripts/stage-camera-firmware.py')
     if board.get('adt', {}).get('defaults', {}).get('u32', {}).get('kern.vm_compressor') != 32:
         raise CheckFailure('board.toml [adt.defaults.u32] must set kern.vm_compressor = 32 (VM_PAGER_FREEZER_WITH_SWAP)')
     if any(arg.startswith('vm_compressor=2') for arg in kernel_args):
@@ -152,7 +159,9 @@ def check_configs():
     data_seed = (DEVICE / 'scripts/prepare-fuxi-data-seed.py').read_text()
     if "'vm'" not in data_seed:
         raise CheckFailure('scripts/prepare-fuxi-data-seed.py must seed /private/var/vm directory')
-    for required_builtin in ('acm_fastsim=1', 'exec-env=iconservicesagent:CI_ENABLE_MPS=0', 'ci-mps=0', 'no-lc=1', 'gpu-owned-coherent=1', 'log=1'):
+    for required_builtin in ('acm_fastsim=1', 'exec-env=iconservicesagent:CI_ENABLE_MPS=0', 'ci-mps=0', 'no-lc=1',
+                             'gpu-owned-coherent=1', 'log=1', 'vsync-fixed=0', 'wifi-aspm=1',
+                             'native-ufs-ah8=15', 'armcpu-psci-idle=2', 'armcpu-edge=1'):
         if required_builtin not in joined_policy:
             raise CheckFailure(f'BootWatchdogPolicy.c missing built-in switch: {required_builtin}')
     boot_log = (DEVICE / 'package/BootLog.c').read_text()
@@ -161,8 +170,8 @@ def check_configs():
     vmm_patch = (DEVICE / 'patches/xnu/fuxi-vmm-present-proc-filter.patch').read_text()
     vm_match = re.search(r'native_vmm_hide_default\[\]\s*=\s*"([^"]+)"', vmm_patch)
     vmm_items = vm_match.group(1).split(',') if vm_match else []
-    if 'backboardd' not in vmm_items or 'CommCenter' not in vmm_items:
-        raise CheckFailure('fuxi-vmm-present-proc-filter.patch native_vmm_hide_default must include backboardd and CommCenter')
+    if 'backboardd' not in vmm_items or 'CommCenter' not in vmm_items or 'jetpackassetd' not in vmm_items:
+        raise CheckFailure('fuxi-vmm-present-proc-filter.patch native_vmm_hide_default must include backboardd, CommCenter, and jetpackassetd')
     if len(vm_match.group(1)) > 767:
         raise CheckFailure(f'fuxi-vmm-present-proc-filter.patch native_vmm_hide_default exceeds 767 bytes: {len(vm_match.group(1))}')
     diag_export = (DEVICE / 'package/BootDiagExport.c').read_text()
@@ -178,7 +187,7 @@ def check_configs():
         if '--object OS.vroot=' not in workflow:
             raise CheckFailure('package.yml must pass --object OS.vroot=/SystemOS.vroot= to "unixnu build userdata" (header-only policies)')
 
-    print(f'  OK: kernel_args={len(cmdline)}/1000 B, 16K/4K hybrid, locked 120 Hz, NativeMetal, manifests valid')
+    print(f'  OK: kernel_args={len(cmdline)}/1000 B, 16K/4K hybrid, VRR 120 Hz, NativeMetal, manifests valid')
 
 
 def check_patches():
@@ -254,6 +263,8 @@ def check_host_tests():
             ('fuxi_adc5_host', [tests_dir / 'fuxi_adc5_host.c'], ['-I', pkg]),
             ('bindfs_id_host', [tests_dir / 'bindfs_id_host.c'], ['-I', pkg]),
             ('gpu_ifpc_host', [tests_dir / 'gpu_ifpc_host.c'], ['-I', pkg]),
+            ('fuxi_mm_rails_host', [tests_dir / 'fuxi_mm_rails_host.c'], ['-I', pkg]),
+            ('fuxi_audio_capture_host', [tests_dir / 'fuxi_audio_capture_host.c', pkg / 'ShengAudioReach.c', pkg / 'ShengGpr.c'], ['-I', pkg]),
             ('boot_reset_host', [tests_dir / 'boot_reset_host.c'], ['-I', pkg, '-lpthread']),
         ]
         for name, srcs, flags in c_tests:
@@ -262,6 +273,7 @@ def check_host_tests():
                      '-Wall', '-Wextra', '-Werror', *flags, *srcs, '-o', exe])
             run_cmd([exe])
         cpp_tests = [
+            ('gpu_dcvs_policy_host', [tests_dir / 'gpu_dcvs_policy_host.cpp'], ['-I', pkg]),
             ('wifi_protocol_host', [tests_dir / 'wifi_protocol_host.cpp'], ['-I', pkg]),
             ('wifi_state_machine_host', [tests_dir / 'wifi_state_machine_host.cpp'], ['-I', pkg]),
             ('wifi_awdl_host', [tests_dir / 'wifi_awdl_host.cpp'], ['-I', pkg, '-I', tests_dir / 'awdl_stub']),
@@ -272,7 +284,17 @@ def check_host_tests():
             run_cmd(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined',
                      '-Wall', '-Wextra', '-Werror', *flags, *srcs, '-o', exe])
             run_cmd([exe])
-    print(f'  OK: all {len(c_tests) + len(cpp_tests)} package/tests/ ASan+UBSan suites passed')
+        sh_src = pkg / 'fuxi-sh.m'
+        if sh_src.is_file() and sys.platform == 'darwin':
+            sh_exe = tmp / 'fuxi-sh'
+            run_cmd(['clang', '-O2', '-fobjc-arc', '-Wall', '-Wextra',
+                     '-Wno-deprecated-declarations',
+                     '-framework', 'Foundation', '-framework', 'CoreFoundation', '-framework', 'IOKit',
+                     sh_src, '-o', sh_exe])
+            out = run_cmd([sh_exe, '-c', 'uname -s && pwd && echo FUXI_SH_OK'])
+            if 'FUXI_SH_OK' not in out:
+                raise CheckFailure(f'fuxi-sh host smoke test failed: {out!r}')
+    print(f'  OK: all {len(c_tests) + len(cpp_tests)} package/tests/ ASan+UBSan suites + fuxi-sh smoke passed')
 
 
 def check_hygiene():

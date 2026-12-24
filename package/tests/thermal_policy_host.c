@@ -138,7 +138,7 @@ static void test_gpu_thermal_and_dcvs(void)
     d = sheng_gpu_dcvs_decide(&eff_sleep, &in, &st);
     assert(d.want == 1u);
 
-    /* A recent display fence wait / touch wake must boost even before busy integrates (active=0). */
+    /* A light idle display flip with no touch/busy demand must not boost to top. */
     in.cur = 1u;
     in.gpu_mc = 70000;
     in.active = false;
@@ -155,14 +155,26 @@ static void test_gpu_thermal_and_dcvs(void)
     in.wake_active = false;
     st = (ShengGpuDcvsState){0u, false, 0u};
     d = sheng_gpu_dcvs_decide(&eff, &in, &st);
-    assert(d.want == 8u && d.display_boosted);
-    in.disp_age_ns = 300000000ull;
-    d = sheng_gpu_dcvs_decide(&eff, &in, &st);
     assert(d.want == eff.floor && !d.display_boosted);
-    /* Touch boost (gpu-dcvs-boost-ms) holds the top level while touch_active. */
+    /* Touch boost holds the top level while touch_active. */
     in.touch_active = true;
     d = sheng_gpu_dcvs_decide(&eff, &in, &st);
     assert(d.want == 8u);
+    /* A genuine GPU job + recent display fence wait boosts and marks display_boosted. */
+    in.touch_active = false;
+    in.active = true;
+    in.busy_active = true;
+    in.span_active = 1u;
+    in.sum_busy = 4000000ull;
+    in.sum_ns = 16000000ull;
+    in.quiet_ns = 0ull;
+    in.disp_age_ns = 1000000ull;
+    st = (ShengGpuDcvsState){0u, false, 0u};
+    d = sheng_gpu_dcvs_decide(&eff, &in, &st);
+    assert(d.want == 8u && d.display_boosted);
+    in.disp_age_ns = 300000000ull;
+    d = sheng_gpu_dcvs_decide(&eff, &in, &st);
+    assert(d.want == 6u && !d.display_boosted);
 }
 
 static void test_snapshot_freshness(void)
