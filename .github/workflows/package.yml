@@ -198,7 +198,7 @@ jobs:
         if: runner.environment != 'self-hosted' && contains(inputs.macos_label, 'intel')
         with:
           path: ~/tools
-          key: fuxi-intel-tools-v2
+          key: fuxi-intel-tools-v3
           restore-keys: fuxi-intel-tools-
 
       - name: tools
@@ -260,7 +260,7 @@ jobs:
 
           ok=1
           for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
-                   mformat mcopy ipsw unifdef zstd fsck.erofs; do
+                   mformat mcopy ipsw unifdef zstd fsck.erofs glslangValidator; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
           done
           for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
@@ -543,7 +543,7 @@ jobs:
         if: always() && runner.environment != 'self-hosted' && contains(inputs.macos_label, 'intel') && steps.intel-tools-cache.outputs.cache-hit != 'true'
         with:
           path: ~/tools
-          key: fuxi-intel-tools-v2
+          key: fuxi-intel-tools-v3
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.firmware-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.firmware == 'true'

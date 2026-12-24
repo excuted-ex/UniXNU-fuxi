@@ -49,6 +49,23 @@ if [ ! -x "$TOOLS/bin/dtc" ] || [ ! -x "$TOOLS/bin/fdtget" ] || [ ! -x "$TOOLS/b
   rm -rf dtc_b erofs_b dtc.tgz erofs.tgz
 fi
 
+if [ ! -x "$TOOLS/bin/glslangValidator" ]; then
+  echo "== glslang 16.7.0 glslangValidator (source, ENABLE_OPT=OFF)"
+  curl -fsSL -o glslang.tgz https://github.com/KhronosGroup/glslang/archive/refs/tags/16.7.0.tar.gz
+  rm -rf glslang-16.7.0 glslang-build
+  tar xzf glslang.tgz
+  SYSROOT="$(xcrun --show-sdk-path)"
+  cmake -S glslang-16.7.0 -B glslang-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF -DBUILD_EXTERNAL=OFF \
+    -DCMAKE_OSX_SYSROOT="$SYSROOT" -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+    -DCMAKE_INSTALL_PREFIX="$TOOLS" >/dev/null
+  ninja -C glslang-build glslang-standalone -j"$(sysctl -n hw.ncpu)" >/dev/null
+  cp glslang-build/StandAlone/glslang "$TOOLS/bin/glslangValidator"
+  cp glslang-build/StandAlone/glslang "$TOOLS/bin/glslang"
+  chmod +x "$TOOLS/bin/glslangValidator" "$TOOLS/bin/glslang"
+  rm -rf glslang-16.7.0 glslang-build glslang.tgz
+fi
+
 if [ ! -x "$TOOLS/bin/bison" ]; then
   echo "== bison 3.8.2 (source; /usr/bin/bison 2.3 is too old for Mesa IR3)"
   curl -fsSL -o bison.tar.xz https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz
@@ -107,4 +124,5 @@ ln -sf "$LLVM_PREFIX/bin/llvm-nm" "$TOOLS/bin/llvm-nm"
 "$TOOLS/bin/fsck.erofs" --version 2>&1 | head -1 || true
 "$TOOLS/bin/mformat" --version | head -1
 "$TOOLS/bin/bison" --version | head -1
+"$TOOLS/bin/glslangValidator" --version | head -1
 "$TOOLS/bin/ld.lld" --version | head -1
