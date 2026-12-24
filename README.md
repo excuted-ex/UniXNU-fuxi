@@ -1,45 +1,71 @@
-# UniXNU fuxi — 8+128 GB dual-boot fork
+# fuxi · iOS 27 on Xiaomi 13
 
-Part of [UniXNU](https://github.com/UniXNU/UniXNU). Xiaomi 13 (`fuxi`, SM8550), built on [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) and [uefi-fuxi](https://github.com/UniXNU/uefi-fuxi).
+Native iOS 27.0.1 (`24A446`, V57AP) port for Xiaomi 13 (`fuxi`, SM8550) with an **8+128 GB dual-boot** layout. HyperOS 4 stays intact; iOS boots **RAM-only** from a `boot-8gb.img` image, so a normal reboot always returns to Android.
 
-Target: **iOS 27.0.1 (`24A446`, V57AP)** — 16 KiB CPU / 4 KiB GPU hybrid, `NativeMetal`, locked 120 Hz DPU 9.0 UBWC 4.0 scanout, pure-kernel audio/haptics/camera/sensors/baseband, and `AppleAuthStore`.
+Built on [UniXNU](https://github.com/UniXNU/UniXNU), [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) and [uefi-fuxi](https://github.com/UniXNU/uefi-fuxi).
 
-## This fork: 8 GB RAM + 128 GB dual-boot
+## Status
 
-Xiaomi 13 8+128 GB (`fuxi`), preserving HyperOS 4 in Android:
+| Area | Status | Details |
+| --- | --- | --- |
+| Boot & storage | Working | 16 KiB CPU / 4 KiB GPU hybrid paging, persistent 14 GiB APFS Data, Memory Freezer + swap, RAM-only boot with `boot_a` untouched |
+| Display & input | Working | DPU 9.0 direct scanout at 120 Hz, UBWC 4.0, native touch + HID buttons, OLED backlight |
+| Audio & haptics | Working | Speaker, microphone and headset routing; CS35L41 amplifiers; PMIC haptics |
+| Connectivity | Working | WCN7850 Wi-Fi + Bluetooth, USB/DVT; SDX70 baseband/QMI stack initializes (cellular calls/SMS not available in iOS) |
+| Graphics | Optimizing | Adreno 740 NativeMetal, AIR shader cache, GPU DCVS; framebuffer-fetch passes now stay in GMEM (`fb_sysmem=0`), compositor CPU/pass-count tuning continues |
+| Media | Working | QcomIris hardware video decode; YouTube playback works in Safari |
+| Apple services | Working | App Store, Settings, Photos, Music, Safari; Apple ID sign-in reaches 2FA (SMS code needs a trusted phone) |
+| Camera | In progress | Sensors and H16ISP streams probe with V57AP logical IDs; preview/NVM validation still open |
 
-- **Partition layout:** the last 32 GiB of `userdata` was carved into a new GPT partition `unixnu`
-  (`/dev/block/sda33`, LBA `22221568..30610175`, 4096-byte LBAs). Android `userdata` (`sda32`) is
-  72.9 GiB (LBA `3110976..22221567`) and remains the default boot.
-- **Root image target:** `board.toml [userdata]` uses the `unixnu` LBA range; the packaging workflow patches
-  `drivers/ShengUfs/RootLayout.h` `wanted[] = "userdata"` to `"unixnu"`. The userdata image includes the
-  header-only `CONFIG_XNU_SOURCE_STORAGE_TABLES="userdata"` policy tables as `OS.vroot` / `SystemOS.vroot`
-  objects (`scripts/prepare-fuxi-root-policies.py --build-tables` + `unixnu build userdata --object ...`).
-- **8 GB RAM map:** 4.875 GiB contiguous high-DRAM window (`dts/fuxi.dts` `0x8c0004000..0x9f8004000`,
-  `owned_memory_size = 0x138000000`) fits below the dynamic UEFI map's 96 MiB top guard (`0x9fa000000`),
-  with `owned_memory_excluded_ranges = 64` (ABL FDT hole inside the high DRAM run) and outside memory
-  `0x880004000..0x8bb300000` (`owned_memory_outside_ranges = 64`, `owned_memory_outside_reserved = ["0x880000000:0x4000"]`).
-- **Data:** 14 GiB persistent APFS Data (`data_gib = 14`) with `skip_setup = true`; root image 15.49 GiB +
-  14 GiB Data + 1 GiB log reserve + 4 MiB guard fits 32 GiB with 1.5 GiB headroom.
-- **Boot:** iOS always boots **RAM-only** via `fastboot boot boot-8gb.img`; `boot_a` is never flashed and every
-  normal reboot returns to HyperOS. Flash only `fastboot flash unixnu out/userdata-root-sparse-unixnu-32g.img`.
+### Known limitations
 
-## Build & Boot (upstream workflow)
+- Camera preview is not ready yet (sensor streams initialize; preview/NVM validation remains).
+- Some Safari/WebKit video pages can trigger a display-swap freeze (`verify_swap`); a separate display/WebKit fix is pending.
+- iOS-side thermal telemetry is incomplete; compositor/GPU power tuning is ongoing.
 
-1. Run `.github/workflows/package.yml`:
-   - `use_github_hosted=true`, `macos_label=macos-26` (arm64; Intel runners have no Homebrew x86_64 bottles)
-   - `ram=8gb`, `init_data=true`, `data_size_gib=14`, `unique_chip_id=<8 hex>`, `root_image=true` (root image can
-     also be built locally on Linux with `ipsw` AEA decryption + `prepare-fuxi-root-policies.py --build-tables` +
-     `unixnu build userdata --object OS.vroot=... --object SystemOS.vroot=...`).
-2. First install (dual-boot `unixnu` partition only):
-   ```sh
-   fastboot flash unixnu userdata-root-sparse.img
-   fastboot reboot                      # Android must boot normally
-   ```
-3. Boot iOS from RAM (does not touch any partition):
-   ```sh
-   fastboot boot boot-8gb.img
-   ```
-   A failed iOS boot test only needs a force reboot (power key) to return to Android.
+## 8+128 GB layout
 
-Subsystem status and hardware verification records are maintained in [porting.toml](porting.toml).
+- **32 GiB `unixnu` partition** carved from the end of `userdata` (`/dev/block/sda33`, LBA `22221568..30610175`). Android keeps `sda32` and boots by default.
+- **RAM:** XNU sees **5.82 GiB** of the 8 GB RAM (4.875 GiB high-DRAM window + ~922 MiB outside bank; firmware/secure/GPU/modem reservations and the ABL FDT hole are excluded).
+- **Data:** persistent 14 GiB APFS Data volume inside `unixnu`; iOS updates do not wipe it.
+- **Never flash `boot_a`.** Flash only the `unixnu` root image; test iOS with `fastboot boot`.
+
+## Quick start
+
+Build with [`package.yml`](.github/workflows/package.yml):
+
+```text
+use_github_hosted=true   macos_label=macos-26-intel   ram=8gb
+init_data=true           data_size_gib=14             unique_chip_id=<8 hex>
+ios_air_cache=true       root_image=false
+```
+
+Install (dual-boot `unixnu` partition only):
+
+```sh
+fastboot flash unixnu userdata-root-sparse-unixnu-32g.img
+fastboot reboot
+```
+
+Boot iOS from RAM (does not modify any partition):
+
+```sh
+fastboot boot boot-8gb.img
+```
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| `board.toml` | Board configuration, memory map, boot arguments, runtime environment |
+| `drivers/` | Pinned UniXNU driver submodules (including `excuted-ex/FuxiCamera`) |
+| `package/` | Kernel probes and runtime helpers |
+| `scripts/` | Build, packaging, firmware and validation scripts |
+| `os-profiles/` | iOS 27.0.1 `24A446` V57AP profile |
+| `porting.toml` | Detailed per-subsystem verification record |
+
+## Credits
+
+- [UniXNU](https://github.com/UniXNU/UniXNU) and [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common)
+- [uefi-fuxi](https://github.com/UniXNU/uefi-fuxi)
+- [excuted-ex/FuxiCamera](https://github.com/excuted-ex/FuxiCamera)
