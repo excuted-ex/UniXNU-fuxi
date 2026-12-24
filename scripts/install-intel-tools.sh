@@ -119,6 +119,15 @@ ln -sf lld "$TOOLS/bin/lld-link"
 ln -sf lld "$TOOLS/bin/ld.lld"
 ln -sf "$LLVM_PREFIX/bin/llvm-objcopy" "$TOOLS/bin/llvm-objcopy"
 ln -sf "$LLVM_PREFIX/bin/llvm-nm" "$TOOLS/bin/llvm-nm"
+
+# Homebrew on the Intel image has versioned llvm@20/llvm@22 only, while scripts
+# resolve `brew --prefix llvm` (unversioned opt path) and /usr/local/opt/lld/bin.
+if [ -d /usr/local/opt/llvm@20 ] && [ ! -e /usr/local/opt/llvm ]; then
+  sudo -n ln -sfn /usr/local/opt/llvm@20 /usr/local/opt/llvm 2>/dev/null || ln -sfn /usr/local/opt/llvm@20 /usr/local/opt/llvm || true
+fi
+if [ ! -e /usr/local/opt/lld ]; then
+  sudo -n ln -sfn "$TOOLS" /usr/local/opt/lld 2>/dev/null || ln -sfn "$TOOLS" /usr/local/opt/lld || true
+fi
 "$TOOLS/bin/ipsw" version | head -1
 "$TOOLS/bin/dtc" --version | head -1
 "$TOOLS/bin/fsck.erofs" --version 2>&1 | head -1 || true
