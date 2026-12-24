@@ -257,6 +257,19 @@ cellular = true
 [payload.runtime.launchd_job_environment."com.apple.backboardd"]
 NATIVE_METAL_PREFER_GMEM_1X = "1"
 NM_DISABLE_PRE_VSC_FB_GUARD = "1"
+CA_DISABLE_DETACHED = "1"
+
+[payload.runtime.launchd_job_environment."com.apple.SpringBoard"]
+NATIVE_METAL_PREFER_GMEM_1X = "1"
+NM_DISABLE_PRE_VSC_FB_GUARD = "1"
+
+[payload.runtime.launchd_job_environment."com.apple.PosterBoard"]
+NATIVE_METAL_PREFER_GMEM_1X = "1"
+NM_DISABLE_PRE_VSC_FB_GUARD = "1"
+
+[payload.runtime.launchd_job_environment."com.apple.iconservices.iconservicesagent"]
+NATIVE_METAL_PREFER_GMEM_1X = "1"
+NM_DISABLE_PRE_VSC_FB_GUARD = "1"
 
 [payload.install]
 title = "Install and boot"
