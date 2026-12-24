@@ -253,7 +253,10 @@ static inline ShengGpuDcvsDecision sheng_gpu_dcvs_decide(
     ShengGpuDcvsDecision out = {in->cur, 0u, false, false, false, false};
     const unsigned top = (cfg->max_level >= 1u && cfg->max_level <= SHENG_GPU_TOP) ? cfg->max_level : SHENG_GPU_TOP;
     const unsigned tfloor = (cfg->thermal_floor >= 1u && cfg->thermal_floor <= cfg->floor) ? cfg->thermal_floor : cfg->floor;
-    const bool display_bound = cfg->display_wake && in->active && in->disp_age_ns <= cfg->display_bound_ns;
+    /* A display fence wait (or a touch's fuxi_gpu_dcvs_wake) is already a demand for the next
+     * frame, even before this window's busy counter integrates any GPU work. Requiring active
+     * here left the first UI frame of an interaction at the 220 MHz idle floor. */
+    const bool display_bound = cfg->display_wake && in->disp_age_ns <= cfg->display_bound_ns;
 
     if (in->sum_busy * 100ull >= in->sum_ns * 85ull || in->run_ns >= 50000000ull || display_bound) {
         if (display_bound && in->sum_busy * 100ull < in->sum_ns * 85ull && in->cur < top)
