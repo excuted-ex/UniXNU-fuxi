@@ -27,7 +27,7 @@
 	url = https://github.com/UniXNU/QcomDsiDcsDisplay.git
 [submodule "drivers/FuxiCamera"]
 	path = drivers/FuxiCamera
-	url = https://github.com/UniXNU/FuxiCamera.git
+	url = https://github.com/excuted-ex/FuxiCamera.git
 [submodule "drivers/FuxiFtsTouch"]
 	path = drivers/FuxiFtsTouch
 	url = https://github.com/UniXNU/FuxiFtsTouch.git
