@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,8 +31,10 @@ BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126 Safa
 EXPECTED_SHA256 = {
     'libCoreFP.so': '5676bd0b67f4451b15949d64688de1c11be72d3ee3a87b69daae8aacadb1420c',
     'libstoreapi.so': '5a1e808ec33fbeb7df9540eecbd1ebc368fc0ac58bdc9396e2d1d48e79d2dddc',
-    'AOSKit_x86_64.zlib': 'cfd17bb70655947c14058bfaafa80ae6a16141909199299634e4fb72d1ede3ea',
 }
+# fetch-aoskit.py compresses the verified x86-64 slice with the host zlib; the deflate
+# stream is not byte-identical across zlib builds, so verify the inflated AOSKit slice.
+AOSKIT_RAW_SHA256 = '86c2474b9fedd54e5624afb5907d5cae3b2b51c2cd012eeed1503eac30788a94'
 
 
 def sha256_file(path: Path) -> str:
@@ -44,6 +47,16 @@ def sha256_file(path: Path) -> str:
 
 def file_matches(path: Path, digest: str) -> bool:
     return path.is_file() and sha256_file(path) == digest
+
+
+def aoskit_zlib_matches(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        raw = zlib.decompress(path.read_bytes())
+    except zlib.error:
+        return False
+    return hashlib.sha256(raw).hexdigest() == AOSKIT_RAW_SHA256
 
 
 def ensure_apple_music_xapk(cache_dir: Path) -> Path:
@@ -99,7 +112,7 @@ def main() -> None:
         subprocess.run([sys.executable, str(SAPD_SCRIPTS / 'extract-fp-engines.py'), str(xapk), str(out)], check=True)
 
     aoskit = out / 'AOSKit_x86_64.zlib'
-    if file_matches(aoskit, EXPECTED_SHA256['AOSKit_x86_64.zlib']):
+    if aoskit_zlib_matches(aoskit):
         print(f'Using cached verified AOSKit_x86_64.zlib in {out}')
     else:
         subprocess.run([
@@ -113,10 +126,13 @@ def main() -> None:
         got = sha256_file(path) if path.is_file() else None
         if got != digest:
             raise SystemExit(f'fp-engines verification failed for {path}: sha256={got} expected={digest}')
+    if not aoskit_zlib_matches(aoskit):
+        raise SystemExit(f'fp-engines verification failed for {aoskit}: inflated AOSKit sha256 mismatch')
     print('PASS: FairPlay engines staged in ' + str(out))
     for name in EXPECTED_SHA256:
         path = out / name
         print(f'  {name}: {path.stat().st_size} bytes sha256={EXPECTED_SHA256[name][:16]}...')
+    print(f'  AOSKit_x86_64.zlib: {aoskit.stat().st_size} bytes inflated sha256={AOSKIT_RAW_SHA256[:16]}...')
 
 
 if __name__ == '__main__':

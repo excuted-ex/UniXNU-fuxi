@@ -252,6 +252,24 @@ ScmResult scm(uint32_t svc, uint32_t command, unsigned count, uint64_t a, uint64
 bool scmOk(const ScmResult &r) {return r.x0 == 0 && r.x1 == 0;}
 constexpr uint32_t kSvcBoot = 0x01, kBootSetRemoteState = 0x0a, kSvcMp = 0x0c, kMpVideoVar = 0x08;
 
+// Shared TCS 2 does not enable RSC_DRV_IRQ_ENABLE bit 2 (AdspProbe's SPI 5 handler only services TCS 1;
+// enabling bit 2 triggers an unhandled level-IRQ storm on CPU 0). Confirm completion via irq_status when
+// available, else via the per-TCS hardware status (CONTROLLER_IDLE bit 0) plus CMD_STATUS_COMPLETE
+// (BIT(16) at cmd_data + 4, matching Linux drivers/soc/qcom/rpmh-rsc.c) for every enabled command slot.
+bool tcsComplete(const Window &rsc, const QcomRscLayout &layout, unsigned tcs, unsigned cmdCount)
+{
+    const uint32_t tcsBit = 1u << tcs;
+    if (rd(rsc, kRscTcs + layout.irq_status) & tcsBit) return true;
+    const uint32_t base = layout.tcs_stride * tcs;
+    if (!(rd(rsc, kRscTcs + base + layout.status) & 1u)) return false;
+    const uint32_t cmdStatusOff = layout.cmd_data + 4u;
+    for (unsigned c = 0; c < cmdCount; ++c) {
+        const uint32_t cmdBase = base + layout.cmd_stride * c;
+        if (!(rd(rsc, kRscTcs + cmdBase + cmdStatusOff) & (1u << 16))) return false;
+    }
+    return cmdCount > 0;
+}
+
 // ---- RPMh: MMCX and MXC at nominal, MM1 enabled; raised once, never lowered ----
 bool vote()
 {
@@ -273,15 +291,19 @@ bool vote()
         AppsSmmuLock guard;
         if (!guard.ready()) ok = false;
         auto send = [&](uint32_t address, uint32_t value) -> bool {
+            wr(v.rsc, kRscTcs, rd(v.rsc, kRscTcs) & ~(1u << kOwnedTcs));
             QcomRpmhWrite writes[16];
             const unsigned n = qcom_rpmh_active_request(&layout, kOwnedTcs, &address, &value, 1, writes, 16);
             if (!n) return false;
             for (unsigned i = 0; i < n; ++i) wr(v.rsc, kRscTcs + writes[i].offset, writes[i].value);
-            const uint32_t bit = 1u << kOwnedTcs;
             bool done = false;
-            for (unsigned ms = 0; ms < 50; ++ms) {
-                if (rd(v.rsc, kRscTcs + layout.irq_status) & bit) { done = true; break; }
+            for (unsigned spins = 0; !done && spins < 50; ++spins) {
+                IODelay(10);
+                done = tcsComplete(v.rsc, layout, kOwnedTcs, 1);
+            }
+            for (unsigned tries = 0; !done && tries < 10; ++tries) {
                 IOSleep(1);
+                done = tcsComplete(v.rsc, layout, kOwnedTcs, 1);
             }
             const unsigned m = qcom_rpmh_finish(&layout, kOwnedTcs, writes, 16);
             for (unsigned i = 0; i < m; ++i) wr(v.rsc, kRscTcs + writes[i].offset, writes[i].value);
