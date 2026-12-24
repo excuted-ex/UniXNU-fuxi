@@ -256,6 +256,7 @@ cellular = true
 # causing high LPDDR5X traffic, GPU frame spikes and ~47 C battery under UI/video).
 [payload.runtime.launchd_job_environment."com.apple.backboardd"]
 NATIVE_METAL_PREFER_GMEM_1X = "1"
+NM_DISABLE_PRE_VSC_FB_GUARD = "1"
 
 [payload.install]
 title = "Install and boot"
