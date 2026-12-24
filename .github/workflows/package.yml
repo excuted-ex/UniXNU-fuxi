@@ -331,8 +331,8 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           path: UniXNU/.cache/apple-auth-deps
-          key: fuxi-apple-auth-deps-v1-${{ hashFiles('device/drivers/AppleAuthStore/anisetted/apple-auth-store-v1-md.patch', 'device/drivers/AppleAuthStore/scripts/build-anisetted.py') }}
-          restore-keys: fuxi-apple-auth-deps-v1-
+          key: fuxi-apple-auth-deps-v1-${{ runner.arch }}-${{ hashFiles('device/drivers/AppleAuthStore/anisetted/apple-auth-store-v1-md.patch', 'device/drivers/AppleAuthStore/scripts/build-anisetted.py') }}
+          restore-keys: fuxi-apple-auth-deps-v1-${{ runner.arch }}-
 
       - uses: actions/cache/restore@v4
         id: runtime-deps-cache
@@ -351,10 +351,10 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/linux-dts
             NativeMetal/target
             ~/.cargo/registry
-          key: fuxi-runtime-deps-v2-${{ hashFiles('NativeMetal/Cargo.lock', 'UniXNU/scripts/build-native-metal-plugin.py', 'UniXNU/scripts/appsync/signer-sources.json') }}
+          key: fuxi-runtime-deps-v2-${{ runner.arch }}-${{ hashFiles('NativeMetal/Cargo.lock', 'UniXNU/scripts/build-native-metal-plugin.py', 'UniXNU/scripts/appsync/signer-sources.json') }}
           restore-keys: |
-            fuxi-runtime-deps-v2-
-            fuxi-runtime-deps-v1-
+            fuxi-runtime-deps-v2-${{ runner.arch }}-
+            fuxi-runtime-deps-v1-${{ runner.arch }}-
 
       - uses: actions/cache/restore@v4
         id: xnu-cache
@@ -369,10 +369,10 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/fakeroot
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/xnu-work
             ${{ steps.refs.outputs.work_dir }}/xnu-inputs.json
-          key: fuxi-xnu-v2-16k-${{ hashFiles('device/configs/fuxi_defconfig', 'device/patches/xnu/**', 'device/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml', 'UniXNU/scripts/build-xnu-4k-baseline.sh') }}
+          key: fuxi-xnu-v2-16k-${{ runner.arch }}-${{ hashFiles('device/configs/fuxi_defconfig', 'device/patches/xnu/**', 'device/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml', 'UniXNU/scripts/build-xnu-4k-baseline.sh') }}
           restore-keys: |
-            fuxi-xnu-v2-16k-
-            fuxi-xnu-v1-16k-
+            fuxi-xnu-v2-16k-${{ runner.arch }}-
+            fuxi-xnu-v1-16k-${{ runner.arch }}-
 
       - uses: actions/cache/restore@v4
         id: uefi-cache
@@ -381,8 +381,8 @@ jobs:
           path: |
             uefi-fuxi/Build/fuxiPkg
             UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C/bin
-          key: fuxi-uefi-v2-96e3f536-${{ inputs.ram }}-${{ hashFiles('device/board.toml', 'device/dts/fuxi.dts') }}
-          restore-keys: fuxi-uefi-v2-96e3f536-${{ inputs.ram }}-
+          key: fuxi-uefi-v2-96e3f536-${{ runner.arch }}-${{ inputs.ram }}-${{ hashFiles('device/board.toml', 'device/dts/fuxi.dts') }}
+          restore-keys: fuxi-uefi-v2-96e3f536-${{ runner.arch }}-${{ inputs.ram }}-
 
       - uses: actions/cache/restore@v4
         id: data-cache
@@ -554,7 +554,7 @@ jobs:
         if: always() && runner.environment != 'self-hosted' && steps.apple-auth-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.apple_auth == 'true'
         with:
           path: UniXNU/.cache/apple-auth-deps
-          key: fuxi-apple-auth-deps-v1-${{ hashFiles('device/drivers/AppleAuthStore/anisetted/apple-auth-store-v1-md.patch', 'device/drivers/AppleAuthStore/scripts/build-anisetted.py') }}
+          key: fuxi-apple-auth-deps-v1-${{ runner.arch }}-${{ hashFiles('device/drivers/AppleAuthStore/anisetted/apple-auth-store-v1-md.patch', 'device/drivers/AppleAuthStore/scripts/build-anisetted.py') }}
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.runtime-deps-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.runtime_deps == 'true'
@@ -572,7 +572,7 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/linux-dts
             NativeMetal/target
             ~/.cargo/registry
-          key: fuxi-runtime-deps-v2-${{ hashFiles('NativeMetal/Cargo.lock', 'UniXNU/scripts/build-native-metal-plugin.py', 'UniXNU/scripts/appsync/signer-sources.json') }}
+          key: fuxi-runtime-deps-v2-${{ runner.arch }}-${{ hashFiles('NativeMetal/Cargo.lock', 'UniXNU/scripts/build-native-metal-plugin.py', 'UniXNU/scripts/appsync/signer-sources.json') }}
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.xnu-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.xnu == 'true'
@@ -586,7 +586,7 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/fakeroot
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/xnu-work
             ${{ steps.refs.outputs.work_dir }}/xnu-inputs.json
-          key: fuxi-xnu-v2-16k-${{ hashFiles('device/configs/fuxi_defconfig', 'device/patches/xnu/**', 'device/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml', 'UniXNU/scripts/build-xnu-4k-baseline.sh') }}
+          key: fuxi-xnu-v2-16k-${{ runner.arch }}-${{ hashFiles('device/configs/fuxi_defconfig', 'device/patches/xnu/**', 'device/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml', 'UniXNU/scripts/build-xnu-4k-baseline.sh') }}
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.uefi-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.uefi == 'true'
@@ -594,7 +594,7 @@ jobs:
           path: |
             uefi-fuxi/Build/fuxiPkg
             UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C/bin
-          key: fuxi-uefi-v2-96e3f536-${{ inputs.ram }}-${{ hashFiles('device/board.toml', 'device/dts/fuxi.dts') }}
+          key: fuxi-uefi-v2-96e3f536-${{ runner.arch }}-${{ inputs.ram }}-${{ hashFiles('device/board.toml', 'device/dts/fuxi.dts') }}
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
