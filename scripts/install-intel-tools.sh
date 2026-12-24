@@ -90,4 +90,4 @@ ln -sf "$LLVM_PREFIX/bin/llvm-nm" "$TOOLS/bin/llvm-nm"
 "$TOOLS/bin/dtc" --version | head -1
 "$TOOLS/bin/fsck.erofs" --version 2>&1 | head -1 || true
 "$TOOLS/bin/mformat" --version | head -1
-"$TOOLS/bin/lld" --version | head -1
+"$TOOLS/bin/ld.lld" --version | head -1
