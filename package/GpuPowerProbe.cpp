@@ -1817,7 +1817,7 @@ void coherenceProbe(NativeAdrenoVm *vm) {
     k[7] = pass;
     native_adreno_io_coherent = pass ? 1 : 0;
     // The walk proof needs the data path proved (it reads the copy through it); gpu-walk=0 keeps every table page cleaned.
-    unsigned walk = 1;
+    unsigned walk = 0;  /* test: table-walk coherence disabled to bisect black-screen regression */
     PE_parse_boot_argn("gpu-walk", &walk, sizeof walk);
     native_adreno_walk_coherent[0] = pass && walk && walkProbe(vm) ? 1 : 0;
     static const char kFmtH[] GP_RO_CONST = "H d%u/64 a%u r%u/%u w%u/%u s%x k%u -> %s";
