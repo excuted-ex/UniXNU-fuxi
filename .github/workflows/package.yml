@@ -193,6 +193,13 @@ jobs:
           [ -f "$CACHE_ROOT/firmware/fuxi/a740_zap.mbn" ] && echo "has_firmware=true" >> "$GITHUB_OUTPUT" || echo "has_firmware=false" >> "$GITHUB_OUTPUT"
           [ -f "$CACHE_ROOT/out/${WORK_DIR#UniXNU/out/}/runtime/data.dbr" ] && echo "has_data_seed=true" >> "$GITHUB_OUTPUT" || echo "has_data_seed=false" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/cache/restore@v4
+        id: intel-tools-cache
+        if: runner.environment != 'self-hosted' && contains(inputs.macos_label, 'intel')
+        with:
+          path: ~/tools
+          key: fuxi-intel-tools-v1
+
       - name: tools
         run: |
           if [ "${{ runner.environment }}" != "self-hosted" ]; then
@@ -206,7 +213,9 @@ jobs:
                 echo "$HOME/tools/bin" >> "$GITHUB_PATH"
                 LLVM_PREFIX="/usr/local/opt/llvm@20"
                 LLD_PREFIX="$HOME/tools"
-                BISON_PREFIX="/usr"
+                # Keep default PATH order (Homebrew python3 with tomllib must stay ahead
+                # of /usr/bin/python3); $HOME/tools/bin is added above via GITHUB_PATH.
+                BISON_PREFIX="$HOME/tools"
                 ;;
               *)
                 brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang erofs-utils
@@ -256,6 +265,7 @@ jobs:
           for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
             [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
           done
+          python3 -c 'import tomllib' 2>/dev/null || { echo "python3 lacks tomllib: $(command -v python3)"; ok=0; }
           [ "$ok" = 1 ]
 
       - name: platform seed
@@ -527,6 +537,12 @@ jobs:
             [ -f "$WORK_DIR/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json" ] && echo "xnu=true" || echo "xnu=false"
             [ -f "uefi-fuxi/Build/fuxiPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd" ] && echo "uefi=true" || echo "uefi=false"
           } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/save@v4
+        if: always() && runner.environment != 'self-hosted' && contains(inputs.macos_label, 'intel') && steps.intel-tools-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/tools
+          key: fuxi-intel-tools-v1
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.firmware-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.firmware == 'true'
